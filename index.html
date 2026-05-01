@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat Realtime com Nickname</title>
+    <style>
+        body, html { height: 100%; margin: 0; font-family: 'Segoe UI', sans-serif; background: #f0f2f5; overflow: hidden; }
+        
+        /* TELAS DE AUTENTICAÇÃO */
+        #auth-container { 
+            display: flex; flex-direction: column; align-items: center; justify-content: center; 
+            height: 100vh; width: 100vw; 
+        }
+        .auth-card { 
+            background: white; padding: 30px; border-radius: 12px; 
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1); width: 320px; text-align: center;
+        }
+        .auth-card h2 { color: #075e54; margin-bottom: 20px; }
+        .auth-card input { 
+            width: 100%; padding: 12px; margin: 8px 0; border: 1px solid #ddd; 
+            border-radius: 6px; box-sizing: border-box; font-size: 15px;
+        }
+        .auth-card button { 
+            width: 100%; padding: 12px; background: #075e54; color: white; 
+            border: none; border-radius: 6px; cursor: pointer; margin-top: 10px; font-weight: bold;
+        }
+        .toggle-link { color: #0084ff; cursor: pointer; font-size: 14px; margin-top: 15px; display: block; }
+
+        /* ESTRUTURA DO CHAT */
+        #chat-container { display: none; flex-direction: column; height: 100vh; width: 100vw; background: white; }
+        
+        header { 
+            background: #075e54; color: white; padding: 15px 20px; 
+            display: flex; justify-content: space-between; align-items: center; 
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2); z-index: 10;
+        }
+        #logout-btn { background: #e74c3c; border: none; color: white; padding: 8px 15px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+
+        #chat-window { 
+            flex: 1; padding: 20px; overflow-y: auto; display: flex; 
+            flex-direction: column; gap: 12px; background: #e5ddd5; 
+        }
+        
+        /* BOLHAS DE MENSAGEM */
+        .message { 
+            max-width: 70%; padding: 8px 12px; border-radius: 10px; 
+            font-size: 15px; position: relative; word-wrap: break-word;
+        }
+        .message .user-nick { font-size: 11px; display: block; margin-bottom: 2px; font-weight: bold; color: #d63031; }
+        
+        .sent { align-self: flex-end; background: #dcf8c6; border-bottom-right-radius: 2px; }
+        .received { align-self: flex-start; background: white; border-bottom-left-radius: 2px; }
+        .sent .user-nick { color: #27ae60; text-align: right; }
+
+        /* INPUT AREA */
+        #input-area { display: flex; padding: 15px 20px; background: #f0f0f0; border-top: 1px solid #ddd; }
+        #input-area input { 
+            flex: 1; border: 1px solid #ccc; border-radius: 25px; 
+            padding: 12px 20px; outline: none; font-size: 16px;
+        }
+        #input-area button { 
+            background: #075e54; color: white; border: none; 
+            padding: 0 25px; margin-left: 10px; border-radius: 25px; cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="auth-container">
+        <div class="auth-card" id="login-form">
+            <h2>Login</h2>
+            <input type="email" id="login-email" placeholder="E-mail">
+            <input type="password" id="login-password" placeholder="Senha">
+            <button id="btn-login">Entrar</button>
+            <span class="toggle-link" onclick="toggleAuth()">Criar uma nova conta</span>
+        </div>
+
+        <div class="auth-card" id="register-form" style="display: none;">
+            <h2>Cadastro</h2>
+            <input type="text" id="reg-nick" placeholder="Seu apelido (Nick)">
+            <input type="email" id="reg-email" placeholder="E-mail">
+            <input type="password" id="reg-password" placeholder="Senha (min. 6 carac.)">
+            <button id="btn-register">Registrar e Entrar</button>
+            <span class="toggle-link" onclick="toggleAuth()">Já tenho conta</span>
+        </div>
+    </div>
+
+    <div id="chat-container">
+        <header>
+            <span id="user-display">Carregando...</span>
+            <button id="logout-btn">Sair</button>
+        </header>
+        <div id="chat-window"></div>
+        <form id="input-area">
+            <input type="text" id="user-input" placeholder="Digite uma mensagem..." required maxlength="499" autocomplete="off">
+            <button type="submit">Enviar</button>
+        </form>
+    </div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+    import { getFirestore, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+    import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged, signOut, updateProfile } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+
+    const firebaseConfig = {
+        apiKey: "AIzaSyCq_YEpirJLT8I_9ewS0dNKzkkHPG45GxE",
+        authDomain: "chart-br.firebaseapp.com",
+        projectId: "chart-br",
+        storageBucket: "chart-br.firebasestorage.app",
+        messagingSenderId: "1035804876413",
+        appId: "1:1035804876413:web:c84c970dcb5f63f50e1b14"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const auth = getAuth(app);
+    const messagesCol = collection(db, "mensagens");
+
+    const authContainer = document.getElementById('auth-container');
+    const chatContainer = document.getElementById('chat-container');
+    const chatWindow = document.getElementById('chat-window');
+    const userDisplay = document.getElementById('user-display');
+
+    window.toggleAuth = () => {
+        const login = document.getElementById('login-form');
+        const reg = document.getElementById('register-form');
+        login.style.display = login.style.display === 'none' ? 'block' : 'none';
+        reg.style.display = reg.style.display === 'none' ? 'block' : 'none';
+    };
+
+    // REGISTRO COM NICKNAME
+    document.getElementById('btn-register').onclick = async () => {
+        const email = document.getElementById('reg-email').value;
+        const pass = document.getElementById('reg-password').value;
+        const nick = document.getElementById('reg-nick').value;
+
+        if(!nick) return alert("Escolha um nick!");
+
+        try {
+            const userCredential = await createUserWithEmailAndPassword(auth, email, pass);
+            // Salva o nick no perfil do usuário do Firebase
+            await updateProfile(userCredential.user, { displayName: nick });
+        } catch (err) {
+            alert("Erro: " + err.message);
+        }
+    };
+
+    document.getElementById('btn-login').onclick = () => {
+        const email = document.getElementById('login-email').value;
+        const pass = document.getElementById('login-password').value;
+        signInWithEmailAndPassword(auth, email, pass).catch(err => alert(err.message));
+    };
+
+    document.getElementById('logout-btn').onclick = () => signOut(auth);
+
+    onAuthStateChanged(auth, (user) => {
+        if (user) {
+            authContainer.style.display = 'none';
+            chatContainer.style.display = 'flex';
+            userDisplay.textContent = `Olá, ${user.displayName || user.email}`;
+            ouvirMensagens(user.uid);
+        } else {
+            authContainer.style.display = 'flex';
+            chatContainer.style.display = 'none';
+            chatWindow.innerHTML = '';
+        }
+    });
+
+    document.getElementById('input-area').onsubmit = async (e) => {
+        e.preventDefault();
+        const input = document.getElementById('user-input');
+        const textoMsg = input.value.trim();
+
+        if (textoMsg && auth.currentUser) {
+            try {
+                await addDoc(messagesCol, {
+                    texto: textoMsg,
+                    uid: auth.currentUser.uid,
+                    nick: auth.currentUser.displayName || "Anônimo", // Salva o nick na mensagem
+                    timestamp: serverTimestamp()
+                });
+                input.value = '';
+            } catch (err) {
+                alert("Erro ao enviar. Verifique as regras do banco.");
+            }
+        }
+    };
+
+    let unsubscribe = null;
+    function ouvirMensagens(currentUid) {
+        if (unsubscribe) unsubscribe();
+        const q = query(messagesCol, orderBy("timestamp", "asc"));
+        
+        unsubscribe = onSnapshot(q, (snapshot) => {
+            chatWindow.innerHTML = "";
+            snapshot.forEach((doc) => {
+                const data = doc.data();
+                const isMe = data.uid === currentUid;
+                const messageDiv = document.createElement('div');
+                messageDiv.classList.add('message', isMe ? 'sent' : 'received');
+                
+                // Exibe o Nick salvo na mensagem
+                messageDiv.innerHTML = `
+                    <span class="user-nick">${data.nick}</span>
+                    ${data.texto}
+                `;
+                
+                chatWindow.appendChild(messageDiv);
+            });
+            chatWindow.scrollTop = chatWindow.scrollHeight;
+        });
+    }
+</script>
+</body>
+</html>
